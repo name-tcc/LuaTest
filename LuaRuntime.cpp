@@ -1,4 +1,7 @@
-﻿#include "LuaRuntime.h"
+﻿#include <sstream>
+#include <thread>
+
+#include "LuaRuntime.h"
 #include "LuaFormatter.h"
 #include "fmt/format.h"
 
@@ -63,8 +66,10 @@ int LuaRuntime::Init()
     m_lua.set_exception_handler(LuaExceptionHandler);
 
     // 第一阶段先开放常用标准库
+    // 注意：debug 库是旧版 LuaStateHandler 就开放的，lua_demo.lua 的日志函数依赖 debug.getinfo，
+    // 这里保持开放，避免迁移后已有脚本无法加载。
     m_lua.open_libraries(sol::lib::base, sol::lib::package, sol::lib::string, sol::lib::table,
-                         sol::lib::math, sol::lib::io,      sol::lib::os);
+                         sol::lib::math, sol::lib::io,      sol::lib::os,     sol::lib::debug);
 
     return RET_SUCCESS;
 }
@@ -137,7 +142,8 @@ int LuaRuntime::LoadFile(const std::string& file)
 
         sol::load_status status = chunk.status();
 
-        return SetError(LuaErrorType::LOAD_ERROR, file, ("status:{} err:{}", sol::to_string(status), err.what()));
+        return SetError(LuaErrorType::LOAD_ERROR, file,
+                        fmt::format("status: {} err: {}", sol::to_string(status), err.what()));
     }
 
     // 关键：执行这个 chunk，让文件里的 function debug_p 真正生效
@@ -147,7 +153,7 @@ int LuaRuntime::LoadFile(const std::string& file)
         sol::error err = result;
         sol::call_status status = result.status();
 
-        return SetError(LuaErrorType::EXECUTE_ERROR, file, ("status:{} err:{}", sol::to_string(status), err.what()));
+        return SetSolError(LuaErrorType::EXECUTE_ERROR, file, status, err.what());
     }
 
     return RET_SUCCESS;
@@ -159,8 +165,6 @@ int LuaRuntime::ExecuteFile(const std::string& file)
 {
     ClearError();
 
-    m_exec_thdid = std::this_thread::get_id();
-
     // 执行lua脚本
     auto proresult = m_lua.safe_script_file(file, &sol::script_pass_on_error);
     if (!proresult.valid())
@@ -168,7 +172,7 @@ int LuaRuntime::ExecuteFile(const std::string& file)
         sol::error err = proresult;
         sol::call_status status = proresult.status();
 
-        return SetError(LuaErrorType::EXECUTE_ERROR, file, ("status:{} err:{}", sol::to_string(status), err.what()));
+        return SetSolError(LuaErrorType::EXECUTE_ERROR, file, status, err.what());
     }
 
     return RET_SUCCESS;
@@ -178,7 +182,6 @@ int LuaRuntime::ExecuteFile(const std::string& file)
 int LuaRuntime::ExecuteScript(const std::string& sript_str)
 {
     ClearError();
-    m_exec_thdid = std::this_thread::get_id();
 
     // 执行lua脚本
     auto proresult = m_lua.safe_script(sript_str, &sol::script_pass_on_error);
@@ -190,7 +193,7 @@ int LuaRuntime::ExecuteScript(const std::string& sript_str)
         sol::error err = proresult;
         sol::call_status status = proresult.status();
 
-        return SetError(LuaErrorType::EXECUTE_ERROR, "script", ("status:{} err:{}", sol::to_string(status), err.what()));
+        return SetSolError(LuaErrorType::EXECUTE_ERROR, "script", status, err.what());
     }
 
     return RET_SUCCESS;
@@ -236,11 +239,46 @@ std::string LuaRuntime::GetLuaFunctionName(const std::string & file_name)
 
 int LuaRuntime::SetError(LuaErrorType type, const std::string& source, const std::string& message)
 {
-    m_last_error.type   = type;
-    m_last_error.source = source;
-    m_last_error.msg    = message;
+    m_last_error.Set(type, source, message);
 
     return RET_FAILED;
+}
+
+int LuaRuntime::SetSolError(LuaErrorType type, const std::string& source, sol::call_status status,
+                            const std::string& message)
+{
+    return SetError(type, source,
+                    fmt::format("status: {} err: {}", sol::to_string(status), message));
+}
+
+int LuaRuntime::FillErrorResult(LuaResult& result, LuaErrorType type, const std::string& source,
+                                const std::string& message)
+{
+    SetError(type, source, message);
+
+    result.status       = RET_FAILED;
+    result.return_count = 0;
+    result.error        = m_last_error;
+    result.text         = m_last_error.DisplayText();
+
+    return RET_FAILED;
+}
+
+int LuaRuntime::FillErrorResult(LuaResult& result, LuaErrorType type, const std::string& source,
+                                sol::call_status status, const std::string& message)
+{
+    return FillErrorResult(result, type, source,
+                           fmt::format("status: {} err: {}", sol::to_string(status), message));
+}
+
+int LuaRuntime::FillSuccessResult(LuaResult& result, const sol::protected_function_result& call)
+{
+    result.status       = RET_SUCCESS;
+    result.return_count = call.return_count();
+    result.text         = LuaFormatter::Format(call);
+    result.error.Clear();
+
+    return RET_SUCCESS;
 }
 
 

@@ -14,7 +14,7 @@
 #include <map>
 
 #include "LuaRuntime.h"
-#include "LuaManager.hxx"
+#include "LuaManager.h"
 
 struct TestMotor
 {
@@ -35,12 +35,28 @@ struct TestMotor
 
 int main()
 {
+
     LUA_MANAGER->Init();
-    LUA_MANAGER->ExecuteScript(R"( 
-                local tcc = 18
-                local ggg = 38
-                debug_print("my year old is:",tcc,"your is:",ggg)
-        )");
+
+    LuaResult lua_result;
+    if(RET_SUCCESS != LUA_MANAGER->ExecutFunction("support_function", lua_result))
+    {
+        std::cout << lua_result.error.ToString() << std::endl;
+    }
+
+    std::cout << "Exec Successful\n";
+
+    std::cout << lua_result.text << "\n";
+
+    if (RET_SUCCESS != LUA_MANAGER->ExecutFunction("sss", lua_result))
+    {
+        std::cout << lua_result.error.ToString() << std::endl;
+    }
+
+    std::cout << "Exec Successful\n";
+
+    std::cout << lua_result.text << "\n";
+
 
 #if 0
     LuaRuntime runtime;
@@ -117,5 +133,5 @@ int main()
     )LUA");
 #endif
 
-    return 0;
+    return  0;
 }

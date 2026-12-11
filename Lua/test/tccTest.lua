@@ -66,8 +66,6 @@ end
 
 function B()
 	debug_print("B:start")
-	sleep(5)
-	focus(1)
 	debug_print("B:end")
 end
 

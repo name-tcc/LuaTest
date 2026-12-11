@@ -1,19 +1,12 @@
-﻿#ifndef LUA_RUNTIME_H_
+#ifndef LUA_RUNTIME_H_
 #define LUA_RUNTIME_H_
 
-#include <thread>
-#include <atomic>
-#include <sstream>
 #include <map>
+#include <string>
 
 #include "sol/sol.hpp"
 #include "LuaDefs.h"
 
-enum RetValue
-{
-    RET_SUCCESS,
-    RET_FAILED,
-};
 
 class LuaRuntime 
 {
@@ -44,16 +37,50 @@ public:
     // 执行已经加载的lua文件
     int ExecuteFile(const std::string& file);
 
-    // 调用 Lua 全局函数
+    // 调用 Lua 全局函数，把结果（格式化后的返回值或错误）写入 result：
+    //   成功：result.text 为格式化后的返回值（没有返回值时为空串），
+    //         result.return_count 为返回值个数
+    //   失败：result.text 为 "error: ..."，result.error 为结构化错误
+    // 返回 RET_SUCCESS / RET_FAILED
+    template<typename... Args>
+    int ExecutFunction(const std::string& func_name, LuaResult& result, Args&&... args)
+    {
+        ClearError();
+        result.Clear();
+
+        sol::object obj = m_lua[func_name];
+
+        // 不是对应的函数
+        //if (!obj.is<sol::protected_function>())
+        //{
+        //    return FillErrorResult(result, LuaErrorType::FUNCTION_ERROR, func_name,
+        //                           "Lua function not found: " + func_name);
+        //}
+
+        // 得到函数
+        sol::protected_function func = obj.as<sol::protected_function>();
+
+        // 执行函数
+        sol::protected_function_result call = func(std::forward<Args>(args)...);
+
+        if (!call.valid())
+        {
+            sol::error err = call;
+            sol::call_status status = call.status();
+
+            return FillErrorResult(result, LuaErrorType::EXECUTE_ERROR, func_name, status, err.what());
+        }
+
+        return FillSuccessResult(result, call);
+    }
+
+    // 调用 Lua 全局函数（不关心返回值）
     template<typename... Args>
     int ExecutFunction(const std::string& func_name, Args&&... args) 
     {
         ClearError();
-        m_exec_thdid = std::this_thread::get_id();
 
         sol::object obj = m_lua[func_name];
-
-        std::string err;
 
         // 是对应的函数
         if (!obj.is<sol::protected_function>())
@@ -72,12 +99,50 @@ public:
             sol::error err = result;
             sol::call_status status = result.status();
 
-            return SetError(LuaErrorType::EXECUTE_ERROR, "script", ("status:{} err:{}", sol::to_string(status), err.what()));
+            return SetSolError(LuaErrorType::EXECUTE_ERROR, "script", status, err.what());
         }
-
 
         return RET_SUCCESS;
     }
+
+    // 调用 Lua 全局函数并取出所有返回值
+    template<typename... Args>
+    int ExecutFunction(sol::variadic_results& results, const std::string& func_name, Args&&... args)
+    {
+        ClearError();
+
+        sol::object obj = m_lua[func_name];
+
+        // 是对应的函数
+        if (!obj.is<sol::protected_function>())
+        {
+            return SetError(LuaErrorType::FUNCTION_ERROR, func_name, "Lua function not found");
+        }
+
+        // 得到函数
+        sol::protected_function func = obj.as<sol::protected_function>();
+
+        // 执行函数
+        sol::protected_function_result result = func(std::forward<Args>(args)...);
+
+        if (!result.valid())
+        {
+            sol::error err = result;
+            sol::call_status status = result.status();
+
+            return SetSolError(LuaErrorType::EXECUTE_ERROR, "script", status, err.what());
+        }
+
+        results.clear();
+        for (int i = 0; i < result.return_count(); ++i)
+        {
+            results.push_back(result[i].as<sol::object>());
+        }
+
+        return RET_SUCCESS;
+    }
+
+
 
     // 注册 C++ 函数给 Lua 调用
     template<typename Func, typename... Args>
@@ -104,14 +169,6 @@ public:
         return m_lua_file;
     }
 
-    // 线程id转换
-    std::string GetThreadId()
-    {
-        std::stringstream ss;
-        ss << m_exec_thdid.load();
-        return ss.str();
-    }
-
     // 复位状态机
     void ResetState();
 
@@ -120,10 +177,6 @@ public:
         return m_last_error;
     }
 
-protected:
-    //生成对象的线程
-    std::atomic<std::thread::id>    m_exec_thdid{ std::thread().get_id() };
-    
 private:
     // 得到lua函数名    
     std::string GetLuaFunctionName(const std::string& file_name);
@@ -135,16 +188,25 @@ private:
 
     int SetError(LuaErrorType type, const std::string& source, const std::string& message);
 
+    // 记录一条带 sol 状态的错误（统一拼接 error 文本，避免逗号表达式 bug）
+    int SetSolError(LuaErrorType type, const std::string& source, sol::call_status status,
+                    const std::string& message);
+
+    // 把错误写入 result（同时更新 m_last_error）
+    int FillErrorResult(LuaResult& result, LuaErrorType type, const std::string& source,
+                        const std::string& message);
+
+    int FillErrorResult(LuaResult& result, LuaErrorType type, const std::string& source,
+                        sol::call_status status, const std::string& message);
+
+    // 把成功的调用结果（格式化后的返回值）写入 result
+    int FillSuccessResult(LuaResult& result, const sol::protected_function_result& call);
+
 private:
     sol::state   m_lua;                            // lua状态机sol实例              
-    std::string  m_lua_file;                     // lua文件
+    std::string  m_lua_file;                       // lua文件
     LuaError     m_last_error;                     // 上次错误
 
 
 };
 #endif // !LUAMANAGER_H_
-
-
-
-
-

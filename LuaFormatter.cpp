@@ -647,3 +647,22 @@ std::string LuaFormatter::Format(sol::variadic_args args,lua_State* state,
 
     return context.FormatArgs(args);
 }
+
+std::string LuaFormatter::Format(const sol::protected_function_result& result,
+                                 const LuaFormatOptions& options)
+{
+    lua_State* state = result.lua_state();
+
+    if (state == nullptr)
+        return "<invalid-lua-state>";
+
+    // 执行失败或没有返回值：没有可格式化的内容
+    if (!result.valid() || result.return_count() <= 0)
+        return {};
+
+    // sol 的返回值索引是绝对索引，直接桥接到现有的格式化逻辑
+    sol::variadic_args args(state, result.stack_index(),
+                            result.stack_index() + result.return_count() - 1);
+
+    return Format(args, state, options);
+}

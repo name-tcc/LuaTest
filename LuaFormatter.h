@@ -28,6 +28,12 @@ public:
     // options: 输出长度、展开层数等选项
     static std::string Format(sol::variadic_args args, lua_State* state,
                               const LuaFormatOptions& options = LuaFormatOptions{});
+
+    // 格式化一次函数调用的返回值（调用方通过 ExecutFunction 拿到的结果）
+    // 没有返回值或结果无效时返回空串；多个返回值之间用空格分隔。
+    // 注意：result 必须仍然有效（返回值还在 Lua 栈上）时调用。
+    static std::string Format(const sol::protected_function_result& result,
+                              const LuaFormatOptions& options = LuaFormatOptions{});
 };
 
 #endif // LUA_FORMATTER_H_
